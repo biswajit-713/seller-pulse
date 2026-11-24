@@ -45,6 +45,15 @@ TTL (see `.env.example`). Cached tool calls show "(cached)" in the trace. See
 Open the **Agent trace** panel under the chat to see the routes, the tool calls, and the
 preferences applied for the last reply.
 
+## Demo
+
+Walkthrough for the 10-minute demo: [`docs/demo-script.md`](docs/demo-script.md) (five live queries,
+memory restart, trace, scorecard, timing table).
+
+- **Deployment:** none. The demo runs locally (`uv run python -m seller_pulse`); deploying was
+  skipped by decision (`docs/tasks.md` #34).
+- **Backup video:** _link to be added after recording_.
+
 ## Tests
 
 ```bash
