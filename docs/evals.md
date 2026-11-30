@@ -1,7 +1,8 @@
 # Agent eval
 
 ```bash
-uv run python -m seller_pulse.evals.agent_eval [--case AE-NN ...] [--delay S] [--json] [--no-report]
+uv run python -m seller_pulse.evals.agent_eval [--case AE-NN ...] [--cases PATH] [--queries PATH] [--repeat N] \
+    [--delay S] [--resume REPORT] [--json] [--no-report]
 ```
 
 Runs the synthetic queries the app supports today through the real pipeline (`chat.respond` →
@@ -120,7 +121,22 @@ The report records each case's `fault`.
 |---|---|
 | `0` | Scored pass rate ≥ 80%. |
 | `1` | Ran, but below threshold. |
-| `2` | Could not run: no provider API key, empty store, malformed case file, unknown `--case`, an agent/Groq error mid-run, or any case left unscored by rate limiting (below). |
+| `2` | Could not run: no provider API key, empty store, missing or malformed case/queries file, unknown `--case`, bad `--repeat`, a `--resume` report from another case file, an agent/Groq error mid-run, or any case left unscored by rate limiting (below). |
+
+### Alternate case file and `--repeat`
+
+`--cases PATH` / `--queries PATH` run another case file (and the queries it references)
+instead of `data/synthetic_queries/agent_cases.jsonl` / `queries.jsonl` — e.g. a holdout set
+for measuring prompt overfitting. The report records `cases_path`, `queries_path` and `repeat`;
+`--resume` refuses a report that ran a different case file.
+
+`--repeat N` runs each selected case N times, to separate run-to-run noise from real change.
+The report keeps every sample under the case's `samples`, with `sample_passes`; the case passes
+by strict majority (use an odd N — a tie fails), and the summary's pass rate is the majority
+rate. Case-level `dimensions` are a per-dimension majority over the samples where they applied
+(diagnostic, like the dimension rates). With `--json` each sample is its own line with a
+`sample` number. If any sample stays rate limited, the whole case is unscored. With N = 1 the
+report shape is unchanged.
 
 ### Rate limits and `--resume`
 

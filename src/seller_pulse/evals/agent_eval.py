@@ -1,6 +1,11 @@
 """The live agent eval (ev-05): run each case through the real pipeline, score it, report.
 
-    uv run python -m seller_pulse.evals.agent_eval [--case AE-03 ...] [--delay SECONDS] [--resume REPORT] [--json] [--no-report]
+    uv run python -m seller_pulse.evals.agent_eval [--case AE-03 ...] [--cases PATH] [--queries PATH]
+        [--repeat N] [--delay SECONDS] [--resume REPORT] [--json] [--no-report]
+
+`--cases`/`--queries` point at an alternate case file (e.g. the prompt-tuning holdout set) and
+the queries it references; the report records both paths. `--repeat N` runs each case N times:
+the report keeps every sample and a case passes by strict majority (use an odd N — a tie fails).
 
 Live, never a pytest test: it needs `GROQ_API_KEY` and the ingested store. The agent runs
 through the same `chat.respond` the app uses — no parallel copy of the pipeline. Cases run
@@ -45,7 +50,7 @@ from langchain_core.tools import BaseTool
 from seller_pulse.agent import ToolCallRecord
 from seller_pulse.chat import RATE_LIMITED_REPLY, Classifier, respond
 from seller_pulse.config import PROJECT_ROOT, Settings, load_settings
-from seller_pulse.evals.cases import AgentCase, load_cases
+from seller_pulse.evals.cases import DEFAULT_AGENT_CASES_PATH, AgentCase, load_cases
 from seller_pulse.evals.checks import CheckResult, Dimension, Groundedness, check_groundedness, run_checks
 from seller_pulse.evals.faults import inject_fault
 from seller_pulse.evals.judge import Attempt, Verdict, judge
@@ -56,7 +61,7 @@ from seller_pulse.llm import get_judge_client
 from seller_pulse.memory import PreferenceStore
 from seller_pulse.prompts import build_system_prompt
 from seller_pulse.rag.context import render_context
-from seller_pulse.evals.retrieval_eval import HarnessError, check_store
+from seller_pulse.evals.retrieval_eval import DEFAULT_QUERIES_PATH, HarnessError, check_store
 from seller_pulse.rag.retrieval import Retriever, build_retriever
 from seller_pulse.rag.store import get_client, policy_collection, review_collection
 from seller_pulse.router import Route, build_classifier
@@ -113,6 +118,45 @@ class CaseRun:
     @property
     def passed(self) -> bool:
         return "fail" not in self.dimensions.values()
+
+
+def _majority(passes: Sequence[bool]) -> bool:
+    return sum(passes) * 2 > len(passes)
+
+
+@dataclass(frozen=True)
+class CaseResult:
+    """One case's samples (`--repeat`). It passes by strict majority; with one sample it is that sample.
+
+    Dimensions are a per-dimension majority over the samples where they applied — diagnostic,
+    like the dimension rates, so they need not agree with `passed`.
+    """
+
+    samples: list[CaseRun]
+
+    @property
+    def case(self) -> AgentCase:
+        return self.samples[0].case
+
+    @property
+    def passed(self) -> bool:
+        return _majority([s.passed for s in self.samples])
+
+    @property
+    def dimensions(self) -> dict[str, str]:
+        dims = {}
+        for d in DIMENSIONS:
+            applied = [s.dimensions[d] for s in self.samples if s.dimensions[d] != "n/a"]
+            dims[str(d)] = "n/a" if not applied else "pass" if _majority([r == "pass" for r in applied]) else "fail"
+        return dims
+
+    @property
+    def latency_ms(self) -> int:
+        return round(statistics.median(s.latency_ms for s in self.samples))
+
+    @property
+    def system_prompt_tokens(self) -> int:
+        return round(statistics.mean(s.system_prompt_tokens for s in self.samples))
 
 
 @dataclass(frozen=True)
@@ -242,7 +286,7 @@ def _rate(passed: int, total: int) -> dict[str, Any]:
     return {"passed": passed, "total": total}
 
 
-def summarize(runs: Sequence[CaseRun | PriorRun]) -> dict[str, Any]:
+def summarize(runs: Sequence[CaseRun | CaseResult | PriorRun]) -> dict[str, Any]:
     scored = [r for r in runs if r.case.scored]
     gaps = [r for r in runs if not r.case.scored]
     passed = sum(r.passed for r in scored)
@@ -312,6 +356,33 @@ def case_to_json(run: CaseRun) -> dict[str, Any]:
     }
 
 
+def result_to_json(result: CaseResult) -> dict[str, Any]:
+    """One sample keeps the single-run shape; N samples get majority fields plus every sample."""
+    if len(result.samples) == 1:
+        return case_to_json(result.samples[0])
+    case = result.case
+    return {
+        "id": case.id,
+        "source_query": case.source_query,
+        "bucket": case.bucket,
+        "status": case.status,
+        "passed": result.passed,
+        "sample_passes": sum(s.passed for s in result.samples),
+        "dimensions": result.dimensions,
+        "query": case.message,
+        "must": list(case.must),
+        "fault": asdict(case.fault) if case.fault else None,
+        "latency_ms": result.latency_ms,
+        "system_prompt_tokens": result.system_prompt_tokens,
+        "samples": [case_to_json(s) for s in result.samples],
+    }
+
+
+def _shown(path: Path) -> str:
+    path = path.resolve()
+    return str(path.relative_to(PROJECT_ROOT) if path.is_relative_to(PROJECT_ROOT) else path)
+
+
 def _git(*args: str) -> str:
     try:
         out = subprocess.run(["git", *args], cwd=PROJECT_ROOT, capture_output=True, text=True, check=True)
@@ -321,16 +392,23 @@ def _git(*args: str) -> str:
 
 
 def build_report(
-    runs: list[CaseRun],
+    runs: list[CaseResult],
     settings: Settings,
     run_at: datetime,
     prior: Sequence[dict[str, Any]] = (),
     rate_limited: Sequence[str] = (),
+    *,
+    cases_path: Path = DEFAULT_AGENT_CASES_PATH,
+    queries_path: Path = DEFAULT_QUERIES_PATH,
+    repeat: int = 1,
 ) -> dict[str, Any]:
     """`prior` are case dicts carried over from a `--resume` report; `rate_limited` the unscored ids."""
-    cases = sorted([*prior, *(case_to_json(r) for r in runs)], key=lambda c: c["id"])
+    cases = sorted([*prior, *(result_to_json(r) for r in runs)], key=lambda c: c["id"])
     return {
         "run_at": run_at.isoformat(timespec="seconds"),
+        "cases_path": _shown(cases_path),
+        "queries_path": _shown(queries_path),
+        "repeat": repeat,
         "git_sha": _git("rev-parse", "--short", "HEAD") or "unknown",
         "dirty": bool(_git("status", "--porcelain")),
         "agent_model": settings.agent_model,
@@ -473,68 +551,114 @@ def _fail(message: str, json_mode: bool) -> int:
     return 2
 
 
+async def _run_with_retries(
+    case: AgentCase, pipeline: Pipeline, *, json_mode: bool, backoff_s: float, retries: int
+) -> CaseRun | None:
+    """One sample of `case`, or None if it stayed rate limited through its retries."""
+    for attempt in range(retries + 1):
+        try:
+            return await run_case(case, pipeline)
+        except RateLimited:
+            if attempt < retries:
+                if not json_mode:
+                    print(f"{case.id}  rate limited, retrying in {backoff_s:g}s", flush=True)
+                await asyncio.sleep(backoff_s)
+        except Exception as exc:  # noqa: BLE001 - an agent/Groq error aborts the run (exit 2)
+            raise HarnessError(f"{case.id}: agent call failed: {type(exc).__name__}: {exc}") from exc
+    return None
+
+
 async def run_eval(
     cases: list[AgentCase],
     pipeline: Pipeline,
     *,
     json_mode: bool,
     delay_s: float = 0,
+    repeat: int = 1,
     backoff_s: float = RATE_LIMIT_BACKOFF_S,
     retries: int = RATE_LIMIT_RETRIES,
-) -> tuple[list[CaseRun], list[str]]:
-    """Run `cases`; return the scored runs and the ids left unscored by rate limiting."""
-    runs: list[CaseRun] = []
+) -> tuple[list[CaseResult], list[str]]:
+    """Run each case `repeat` times; return the scored results and the ids left unscored.
+
+    A case with any sample still rate limited after its retries is unscored as a whole.
+    """
+    results: list[CaseResult] = []
     limited: list[str] = []
     streak = 0
-    for i, case in enumerate(cases):
+    started = False
+    for case in cases:
         if streak >= MAX_CONSECUTIVE_RATE_LIMITED:
             limited.append(case.id)  # quota is spent; don't burn time on the rest
             continue
-        if i and delay_s:
-            # Outside run_case, so the pause never lands in a case's latency_ms.
-            await asyncio.sleep(delay_s)
-        run = None
-        for attempt in range(retries + 1):
-            try:
-                run = await run_case(case, pipeline)
+        samples: list[CaseRun] = []
+        for n in range(1, repeat + 1):
+            if started and delay_s:
+                # Outside run_case, so the pause never lands in a case's latency_ms.
+                await asyncio.sleep(delay_s)
+            started = True
+            run = await _run_with_retries(case, pipeline, json_mode=json_mode, backoff_s=backoff_s, retries=retries)
+            if run is None:
                 break
-            except RateLimited:
-                if attempt < retries:
-                    if not json_mode:
-                        print(f"{case.id}  rate limited, retrying in {backoff_s:g}s", flush=True)
-                    await asyncio.sleep(backoff_s)
-            except Exception as exc:  # noqa: BLE001 - an agent/Groq error aborts the run (exit 2)
-                raise HarnessError(f"{case.id}: agent call failed: {type(exc).__name__}: {exc}") from exc
-        if run is None:
+            if json_mode:
+                line = case_to_json(run) | ({"sample": n} if repeat > 1 else {})
+                print(json.dumps(line, ensure_ascii=False), flush=True)
+            else:
+                if repeat > 1:
+                    print(f"[sample {n}/{repeat}]")
+                render(run)
+            samples.append(run)
+        if len(samples) < repeat:
             streak += 1
             limited.append(case.id)
             if not json_mode:
                 print(f"{case.id}  UNSCORED (rate limited)\n")
             continue
         streak = 0
-        if json_mode:
-            print(json.dumps(case_to_json(run), ensure_ascii=False), flush=True)
-        else:
-            render(run)
-        runs.append(run)
-    return runs, limited
+        result = CaseResult(samples)
+        if repeat > 1 and not json_mode:
+            passes = sum(s.passed for s in samples)
+            print(f"{case.id}  majority {'PASS' if result.passed else 'FAIL'} ({passes}/{repeat})\n")
+        results.append(result)
+    return results, limited
 
 
-def _resume_path(argv: list[str]) -> Path | None:
-    if "--resume" not in argv:
+def _path_arg(argv: list[str], flag: str) -> Path | None:
+    if flag not in argv:
         return None
-    i = argv.index("--resume")
+    i = argv.index(flag)
     if i + 1 >= len(argv):
-        raise HarnessError("--resume needs a report path")
+        raise HarnessError(f"{flag} needs a path")
     return Path(argv[i + 1])
 
 
-def load_prior(path: Path) -> list[dict[str, Any]]:
-    """The scored cases of an earlier report. Its `rate_limited` ones aren't in `cases`, so they re-run."""
+def _repeat(argv: list[str]) -> int:
+    if "--repeat" not in argv:
+        return 1
+    i = argv.index("--repeat")
     try:
-        return json.loads(path.read_text(encoding="utf-8"))["cases"]
+        repeat = int(argv[i + 1])
+    except (IndexError, ValueError):
+        raise HarnessError("--repeat needs a whole number") from None
+    if repeat < 1:
+        raise HarnessError("--repeat must be ≥ 1")
+    return repeat
+
+
+def load_prior(path: Path, cases_path: Path) -> list[dict[str, Any]]:
+    """The scored cases of an earlier report. Its `rate_limited` ones aren't in `cases`, so they re-run.
+
+    The report must come from the same case file — merging original and holdout cases would
+    silently corrupt both. Reports older than `--cases` ran the default file.
+    """
+    try:
+        report = json.loads(path.read_text(encoding="utf-8"))
+        prior = report["cases"]
     except (OSError, ValueError, KeyError) as exc:
         raise HarnessError(f"cannot resume from {path}: {exc}") from exc
+    recorded = report.get("cases_path", _shown(DEFAULT_AGENT_CASES_PATH))
+    if recorded != _shown(cases_path):
+        raise HarnessError(f"cannot resume from {path}: it ran {recorded}, not {_shown(cases_path)}")
+    return prior
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -545,12 +669,18 @@ def main(argv: list[str] | None = None) -> int:
         settings = load_settings()
         if not settings.llm_api_key:
             raise HarnessError(f"{settings.api_key_name} is not set — the agent eval calls the LLM live")
-        cases = select_cases(load_cases(), _case_filter(argv))
-        resume = _resume_path(argv)
-        prior = load_prior(resume) if resume else []
+        cases_path = _path_arg(argv, "--cases") or DEFAULT_AGENT_CASES_PATH
+        queries_path = _path_arg(argv, "--queries") or DEFAULT_QUERIES_PATH
+        for path in (cases_path, queries_path):
+            if not path.is_file():
+                raise HarnessError(f"no such file: {path}")
+        cases = select_cases(load_cases(cases_path, queries_path), _case_filter(argv))
+        resume = _path_arg(argv, "--resume")
+        prior = load_prior(resume, cases_path) if resume else []
         done = {c["id"] for c in prior}
         cases = [c for c in cases if c.id not in done]
         delay_s = _delay(argv)
+        repeat = _repeat(argv)
         pipeline = build_pipeline(settings)
     except Exception as exc:  # noqa: BLE001 - this boundary converts any setup failure to exit 2
         return _fail(f"could not run agent eval: {exc}", json_mode)
@@ -562,12 +692,16 @@ def main(argv: list[str] | None = None) -> int:
         print(f"agent: {settings.agent_model}   router: {router}   "
               f"judge: {settings.judge_model}   temperature: {TEMPERATURE}")
         resumed = f"   resumed: {len(prior)} done" if prior else ""
-        print(f"cases: {len(cases)}   delay: {delay_s:g}s   run: {run_at.isoformat(timespec='seconds')}{resumed}")
+        repeated = f" ×{repeat}" if repeat > 1 else ""
+        print(f"cases: {len(cases)}{repeated} from {_shown(cases_path)}   delay: {delay_s:g}s   "
+              f"run: {run_at.isoformat(timespec='seconds')}{resumed}")
         print()
         print("─" * 66)
 
     try:
-        runs, rate_limited = asyncio.run(run_eval(cases, pipeline, json_mode=json_mode, delay_s=delay_s))
+        runs, rate_limited = asyncio.run(
+            run_eval(cases, pipeline, json_mode=json_mode, delay_s=delay_s, repeat=repeat)
+        )
     except HarnessError as exc:
         return _fail(f"agent eval aborted: {exc}", json_mode)
 
@@ -576,8 +710,11 @@ def main(argv: list[str] | None = None) -> int:
         print("─" * 66)
         render_footer(summary)
     if "--no-report" not in argv:
-        path = write_report(build_report(runs, settings, run_at, prior, rate_limited), run_at)
-        shown = path.relative_to(PROJECT_ROOT) if path.is_relative_to(PROJECT_ROOT) else path
+        report = build_report(
+            runs, settings, run_at, prior, rate_limited,
+            cases_path=cases_path, queries_path=queries_path, repeat=repeat,
+        )
+        shown = _shown(write_report(report, run_at))
         if not json_mode:
             print(f"report: {shown}")
             if rate_limited:

@@ -46,7 +46,7 @@ uv run pytest                    # run tests (dev group: pytest, pytest-asyncio;
 uv run python -m seller_pulse.mcp_server  # analytics MCP server on stdio, standalone (the app spawns its own)
 uv run python -m seller_pulse.evals.retrieval_eval  # offline retrieval regression check, expect 10/10
 uv run python -m seller_pulse.evals.cache_live [--json PATH]  # live cold-vs-warm cache measurement, see docs/caching.md
-uv run python -m seller_pulse.evals.agent_eval [--case AE-NN]  # live end-to-end eval, see docs/evals.md; full run eats Groq daily quota
+uv run python -m seller_pulse.evals.agent_eval [--case AE-NN] [--cases PATH] [--repeat N]  # live end-to-end eval, see docs/evals.md; full run eats Groq daily quota
 ```
 
 No lint or format tooling is configured yet (no ruff in `pyproject.toml`) — don't assume

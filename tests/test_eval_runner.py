@@ -252,7 +252,7 @@ def harness(monkeypatch, tmp_path):
     cases = [_case(f"AE-{i:02d}", checks=[{"kind": "contains_all", "needles": ["fine"]}]) for i in range(1, 16)]
     cases.append(_case("AE-16", status="known_gap"))
     monkeypatch.setattr(agent_eval, "load_settings", lambda: SETTINGS)
-    monkeypatch.setattr(agent_eval, "load_cases", lambda: cases)
+    monkeypatch.setattr(agent_eval, "load_cases", lambda *paths: cases)
     monkeypatch.setattr(agent_eval, "REPORTS_DIR", tmp_path / "reports")
     monkeypatch.setattr(agent_eval, "CASE_DELAY_S", 0)
 
@@ -329,7 +329,7 @@ def no_sleep(monkeypatch):
 def _limited_harness(monkeypatch, replies):
     cases = [_case(f"AE-{i:02d}", checks=[{"kind": "contains_all", "needles": ["fine"]}]) for i in range(1, 5)]
     monkeypatch.setattr(agent_eval, "load_settings", lambda: SETTINGS)
-    monkeypatch.setattr(agent_eval, "load_cases", lambda: cases)
+    monkeypatch.setattr(agent_eval, "load_cases", lambda *paths: cases)
     monkeypatch.setattr(agent_eval, "build_pipeline", lambda settings: _pipeline(replies))
     monkeypatch.setattr(agent_eval, "CASE_DELAY_S", 0)
 
@@ -381,3 +381,114 @@ def test_resume_runs_only_missing_cases_and_merges(monkeypatch, tmp_path, no_sle
 def test_resume_with_unreadable_report_is_exit_2(monkeypatch, tmp_path):
     _limited_harness(monkeypatch, [])
     assert agent_eval.main(["--resume", str(tmp_path / "missing.json"), "--no-report"]) == 2
+
+
+# --- alternate case file + repeat (pt-01)
+
+
+def _two_case_harness(monkeypatch, tmp_path, replies):
+    """Two scored cases, `load_cases` spied; returns (seen paths, reports dir, case file, queries file)."""
+    cases = [_case(f"AE-{i:02d}", checks=[{"kind": "contains_all", "needles": ["fine"]}]) for i in (1, 2)]
+    seen = []
+
+    def spy(cases_path, queries_path):
+        seen.append((cases_path, queries_path))
+        return cases
+
+    case_file, queries_file = tmp_path / "holdout.jsonl", tmp_path / "holdout_queries.jsonl"
+    case_file.write_text("")
+    queries_file.write_text("")
+    monkeypatch.setattr(agent_eval, "load_settings", lambda: SETTINGS)
+    monkeypatch.setattr(agent_eval, "load_cases", spy)
+    monkeypatch.setattr(agent_eval, "build_pipeline", lambda settings: _pipeline(replies))
+    monkeypatch.setattr(agent_eval, "REPORTS_DIR", tmp_path / "reports")
+    monkeypatch.setattr(agent_eval, "CASE_DELAY_S", 0)
+    return seen, tmp_path / "reports", case_file, queries_file
+
+
+def test_cases_and_queries_flags_load_the_given_files_and_are_recorded(monkeypatch, tmp_path):
+    seen, reports, case_file, queries_file = _two_case_harness(monkeypatch, tmp_path, ["All fine."] * 2)
+    assert agent_eval.main(["--cases", str(case_file), "--queries", str(queries_file)]) == 0
+    assert seen == [(case_file, queries_file)]
+    [path] = reports.glob("*.json")
+    report = json.loads(path.read_text())
+    assert report["cases_path"] == str(case_file.resolve())
+    assert report["queries_path"] == str(queries_file.resolve())
+    assert report["repeat"] == 1
+
+
+def test_default_case_file_is_recorded_relative(harness):
+    reports = harness(15)
+    agent_eval.main([])
+    [path] = reports.glob("*.json")
+    assert json.loads(path.read_text())["cases_path"] == "data/synthetic_queries/agent_cases.jsonl"
+
+
+@pytest.mark.parametrize("flag", ["--cases", "--queries"])
+def test_missing_case_or_queries_file_is_exit_2(monkeypatch, tmp_path, capsys, flag):
+    _two_case_harness(monkeypatch, tmp_path, [])
+    assert agent_eval.main([flag, str(tmp_path / "nope.jsonl"), "--no-report"]) == 2
+    assert "nope.jsonl" in capsys.readouterr().out
+
+
+def test_real_loader_reads_an_alternate_case_file(monkeypatch, tmp_path, capsys):
+    """No spy: `--cases` reaches `cases.load_cases`, which parses the given file."""
+    from seller_pulse.evals.cases import DEFAULT_AGENT_CASES_PATH
+
+    first = DEFAULT_AGENT_CASES_PATH.read_text(encoding="utf-8").splitlines()[0]
+    case_file = tmp_path / "holdout.jsonl"
+    case_file.write_text(first + "\n")
+    monkeypatch.setattr(agent_eval, "load_settings", lambda: SETTINGS)
+    monkeypatch.setattr(agent_eval, "build_pipeline", lambda settings: _pipeline(["All fine."]))
+    monkeypatch.setattr(agent_eval, "CASE_DELAY_S", 0)
+    agent_eval.main(["--cases", str(case_file), "--json", "--no-report"])
+    [line] = capsys.readouterr().out.strip().splitlines()
+    assert json.loads(line)["id"] == json.loads(first)["id"]
+
+
+def test_repeat_keeps_every_sample_and_scores_by_majority(monkeypatch, tmp_path):
+    # AE-01: pass, fail, pass → majority PASS; AE-02: fail, fail, pass → majority FAIL.
+    replies = ["All fine.", "Nope.", "All fine.", "Nope.", "Nope.", "All fine."]
+    _, reports, _, _ = _two_case_harness(monkeypatch, tmp_path, replies)
+    assert agent_eval.main(["--repeat", "3"]) == 1  # 1/2 is below the 80% bar
+    [path] = reports.glob("*.json")
+    report = json.loads(path.read_text())
+    assert report["repeat"] == 3
+    assert report["score"] == {"passed": 1, "scored": 2, "rate": 0.5}
+    ae01, ae02 = report["cases"]
+    assert [len(ae01["samples"]), ae01["sample_passes"], ae01["passed"]] == [3, 2, True]
+    assert [len(ae02["samples"]), ae02["sample_passes"], ae02["passed"]] == [3, 1, False]
+    assert [s["passed"] for s in ae01["samples"]] == [True, False, True]
+    assert ae01["dimensions"]["accuracy"] == "pass" and ae02["dimensions"]["accuracy"] == "fail"
+
+
+def test_repeat_json_lines_carry_the_sample_number(monkeypatch, tmp_path, capsys):
+    _two_case_harness(monkeypatch, tmp_path, ["All fine."] * 4)
+    assert agent_eval.main(["--repeat", "2", "--json", "--no-report"]) == 0
+    lines = [json.loads(line) for line in capsys.readouterr().out.strip().splitlines()]
+    assert [(line["id"], line["sample"]) for line in lines] == [("AE-01", 1), ("AE-01", 2), ("AE-02", 1), ("AE-02", 2)]
+
+
+def test_majority_tie_fails_and_dimensions_ignore_na():
+    case = _case()
+    passing = _run(case, ALL_PASS)
+    failing = _run(case, {**ALL_PASS, "accuracy": "fail", "tool_use": "n/a"})
+    tie = agent_eval.CaseResult([passing, failing])
+    assert not tie.passed
+    assert tie.dimensions["tool_use"] == "pass"  # the n/a sample doesn't vote
+    assert tie.dimensions["accuracy"] == "fail"  # 1/2 is not a majority
+    assert agent_eval.CaseResult([passing]).passed
+
+
+@pytest.mark.parametrize("value", ["0", "x"])
+def test_bad_repeat_is_exit_2(monkeypatch, tmp_path, value):
+    _two_case_harness(monkeypatch, tmp_path, [])
+    assert agent_eval.main(["--repeat", value, "--no-report"]) == 2
+
+
+def test_resume_refuses_a_report_from_another_case_file(monkeypatch, tmp_path, capsys):
+    _, reports, case_file, _ = _two_case_harness(monkeypatch, tmp_path, ["All fine."] * 2)
+    assert agent_eval.main([]) == 0  # the default case file
+    [report] = reports.glob("*.json")
+    assert agent_eval.main(["--cases", str(case_file), "--resume", str(report), "--no-report"]) == 2
+    assert "cannot resume" in capsys.readouterr().out
