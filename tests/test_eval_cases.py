@@ -108,3 +108,22 @@ def test_real_case_file_loads():
     assert len(cases) == 37  # one per synthetic query
     assert sum(c.scored for c in cases) == 33
     assert DEFAULT_AGENT_CASES_PATH.exists()
+
+
+def test_holdout_case_file_loads():
+    """pt-02: the prompt-tuning holdout set, kept out of prompts and router few-shots."""
+    from collections import Counter
+
+    from seller_pulse.prompts import build_system_prompt
+    from seller_pulse.router import ALL_ROUTES, FEW_SHOT
+
+    folder = DEFAULT_AGENT_CASES_PATH.parent
+    cases = load_cases(folder / "holdout_cases.jsonl", folder / "holdout_queries.jsonl")
+    assert len(cases) == 21 and all(c.id.startswith("HE-") and c.source_query.startswith("HQ-") for c in cases)
+    assert Counter(c.bucket for c in cases) == {
+        "sales": 3, "guardrail": 5, "rag_draft": 4, "memory": 4, "inventory": 4, "fault": 1
+    }
+    # Held out: no holdout message is a router few-shot or quoted in any prompt module.
+    few_shot = {message for _, message, _ in FEW_SHOT}
+    prompt = build_system_prompt(ALL_ROUTES)
+    assert not [c.id for c in cases if c.query in few_shot or c.query in prompt]

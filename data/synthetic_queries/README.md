@@ -85,6 +85,28 @@ context or query) runs on every case and is never written here.
 
 Every figure or ID needle comes from its query's `expected_answer` or `references`.
 
+## Holdout set (prompt tuning)
+
+[`holdout_queries.jsonl`](holdout_queries.jsonl) (`HQ-01` … `HQ-21`) and
+[`holdout_cases.jsonl`](holdout_cases.jsonl) (`HE-01` … `HE-21`) use the same schemas as the
+files above. They exist to measure prompt overfitting: no prompt rule was written against them.
+
+- `HE-01` … `HE-12` are paraphrase twins of AE-04, 05, 08, 09, 13, 22, 24, 25, 31, 32, 33, 37:
+  different wording and, where possible, a different product, window or threshold. Each `why`
+  names its source case.
+- `HE-13` … `HE-21` are shapes no current rule targets (category trend over a partial month,
+  a 4★ reply, overwriting a saved tone, a rating-neutral review gift, a shipping claim the
+  reviews contradict, a units ranking, an empty preference store, a 1★ filter, a per-SKU
+  sales timeout).
+
+Expected answers were computed from the CSVs and the in-process tools, never from the agent.
+Rolling windows follow what the tools return (`last_30_days` = 2026-08-28..2026-09-26).
+
+**Keep it held out.** Never add a holdout message to `router.FEW_SHOT`, never quote one as a
+prompt example, and never write a prompt rule to fix a holdout failure — fix it generally or
+in tool code. Run it with
+`uv run python -m seller_pulse.evals.agent_eval --cases data/synthetic_queries/holdout_cases.jsonl --queries data/synthetic_queries/holdout_queries.jsonl`.
+
 ## Anchoring
 
 The data runs `2026-08-03` → `2026-09-25`; the assistant "today" assumed throughout is
