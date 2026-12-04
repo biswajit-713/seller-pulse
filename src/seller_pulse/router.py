@@ -34,8 +34,8 @@ class Route(StrEnum):
     DATA = "data"  # sales, inventory, figures, forecasts -> tool rules, tools bound
     REVIEWS = "reviews"  # review search/stats, listings, drafts, rewrites
     POLICY = "policy"  # anything that might touch a marketplace rule -> refusal procedure
-    # Stating, changing or listing a preference -> memory tools (w2-13b). No prompt module: the
-    # tool descriptions carry the instructions, and recall is in every turn's prompt (w2-14).
+    # Stating, changing or listing a preference -> memory tools (w2-13b) plus a short prompt
+    # module for confirming them; recall is in every turn's prompt (w2-14).
     MEMORY = "memory"
 
 

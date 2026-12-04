@@ -141,7 +141,7 @@ SAVE_PREFERENCE_DESCRIPTION = (
     "Remember one of the seller's lasting preferences across sessions, replacing any earlier "
     "value. Call only when the seller states or changes a preference — never for a question "
     "that merely applies one. Afterwards, confirm back exactly what was saved, including any "
-    "threshold you chose for them, and if previous_value is set, say what it changed from."
+    "threshold you chose for them."
 )
 
 PREFERENCE_KEY_DESCRIPTION = (

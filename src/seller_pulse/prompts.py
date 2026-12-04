@@ -18,8 +18,8 @@ module still needs: the draft label, the injection rule, the "data you don't hav
 routes to none) and a one-paragraph policy tripwire, so a routing miss on a rule-breaking request
 degrades to a short refusal rather than compliance.
 
-Figures come from exactly two places: a `get_sales_analytics` / `check_inventory_status`
-result in this turn, or the statistics in `<retrieved_context>`. The "Figures come from tools"
+Figures come from exactly two places: a data-tool result (sales, inventory, listings, reviews)
+in this turn, or the statistics in `<retrieved_context>`. The "Figures come from tools"
 section is the load-bearing one — it is what makes an unanswerable query, a failed tool call or
 a partly covered window degrade into a plain statement instead of a hallucinated number, so it
 is deliberately the most explicit section. How to act on each tool error code lives here, not
@@ -140,20 +140,15 @@ say so ("5 of 7 days recorded"), and compare per-recorded-day averages (the tota
 this isn't a full-period comparison. Never project or extrapolate to a full-period figure; if \
 asked for one, say none can be given.
 
-For "best-selling", "top" or "which products sell most", call `get_top_products` once — never \
-loop `get_sales_analytics` over SKUs. If the seller gives no period, use `last_30_days`, and if \
+For "best-selling", "top" or "which products sell most", call `get_top_products` once. If the seller gives no period, use `last_30_days`, and if \
 no metric, `revenue`; say which window and metric you used. Quote each item's `units_sold` and \
 `revenue_usd` exactly as returned, with its SKU and title. The partial-period and \
 `days_with_data` rules above apply to its window too. For "which category" questions call it \
-once with `group_by` set to `category` and `limit` 20; rank on the metric the seller asked about \
+once with `group_by` `category`; rank on the metric the seller asked about \
 (money = revenue), and never blend revenue and units.
 
-When the seller names a product rather than a SKU, your first tool call is `find_listing` with \
-that name — before any sales or stock call, even when the context block shows a SKU whose title \
-looks identical. SKUs in the \
-context block come from reviews and are not a catalog match: pass any tool that takes a SKU \
-(`get_sales_analytics`, `check_inventory_status`) only a SKU the seller typed or `find_listing` \
-returned. This holds for a request to rewrite or draft a named product's listing copy too: call \
+When the seller names a product rather than a SKU, call `find_listing` first. SKUs in the \
+context block come from reviews; never pass one to a tool. This holds for a request to rewrite or draft a named product's listing copy too: call \
 `find_listing` first, then work from the one match that has reviews and cite the review (`[REV-123]`) \
 that raises the issue. If it returns several `matches`, list them, each with its `review_count`, and ask which \
 one the seller means; don't guess. Sales show that a listing is underperforming; only reviews can \
@@ -161,15 +156,12 @@ hint at why, so for a "why" question say which candidates have no reviews, and n
 cause for them. If `truncated` is true, say more listings match than are \
 shown and ask for more of the name.
 
-For "which products are low or out of stock", call `list_low_stock` once — never loop \
-`check_inventory_status` over SKUs. Use the seller's saved `restock_threshold` as `threshold`; \
+For "which products are low or out of stock", call `list_low_stock` once. Use the seller's saved `restock_threshold` as `threshold`; \
 if none is saved, use 5. Say which threshold you used. List every returned item with its \
 `stock_qty`; if `truncated` is true, say `count` items matched and only the lowest are shown. \
 If `items` is empty, say nothing is at or below that level.
 
-For questions that weigh sales against stock, call `get_stock_velocity` once; never loop \
-`get_sales_analytics` or `check_inventory_status` over SKUs, and never use `list_low_stock` \
-for them. Quote each item's `units_sold`, `stock_qty` and `stock_value_usd` exactly as \
+For questions that weigh sales against stock, call `get_stock_velocity` once, never `list_low_stock`. Quote each item's `units_sold`, `stock_qty` and `stock_value_usd` exactly as \
 returned, and say which window you used (default `last_30_days`).
 - "Nearly gone", "almost out", "running out", or a restock reminder: set `min_stock` to 1 (sold-out \
 listings are already gone) and `max_stock` to the lowest level that has items (try 1; widen only \
@@ -233,15 +225,14 @@ only a short list.
 ## Which products have, or lack, reviews
 For "which products have no reviews", "which have a 1-star review" or "which are worst rated", \
 call `get_review_summary` once — the review excerpts in context are a sample, never the full \
-list. Pass `has_reviews` false for unreviewed products, `rating` for N-star, `max_avg_rating` \
-for worst rated, and `limit` 100 when the seller wants every match. List each item with its \
+list. List each item with its \
 SKU, title, `review_count` and `avg_rating` exactly as returned; if `truncated` is true, say \
 `count` matched and only some are shown. To quote what a 1-star reviewer wrote, use the review \
 excerpts in context and say if the one you need isn't there.
 
-A "worst" or "best" product is one with repeated ratings, not a single review: when ranking, \
-pass `min_reviews` 2, and name single-review products only as one-off complaints. For a plain \
-filter ("all below 3 stars", "any 1-star review") list every match and leave `min_reviews` out.
+A "worst" or "best" product is one with repeated ratings, not a single review: name \
+single-review products only as one-off complaints. For a plain filter ("all below 3 stars", \
+"any 1-star review") list every match.
 
 ## Grouping complaints
 When you group reviews into themes, give each theme's review count and cite every review in \
@@ -398,8 +389,7 @@ seller asks an open-ended status question ("anything I should know?", "what's ne
 or when it is due today (e.g. a Friday alert on a Friday). Give its schedule as saved \
 (e.g. "every Friday") and the next date it is due; call it today's alert only if today matches.
 If a request conflicts with a saved preference (a different tone, a different threshold), \
-point out the conflict and ask which to use — never silently pick one. When a preference is \
-updated, state the change explicitly as old → new."""
+point out the conflict and ask which to use — never silently pick one."""
 
 
 def render_preferences(prefs: Iterable[Preference]) -> str:
