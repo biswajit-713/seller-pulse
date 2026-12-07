@@ -46,3 +46,36 @@ def test_max_units_sold_zero_returns_only_unsold():
 
 def test_negative_max_units_sold_rejected():
     assert get_stock_velocity(SELLER, WINDOW, max_units_sold=-1)["error"]["code"] == "INVALID_MAX_UNITS_SOLD"
+
+
+def test_running_out_mode_widens_to_lowest_nonempty_level():
+    data = get_stock_velocity(SELLER, WINDOW, mode="running_out")["data"]
+    assert data["cutoffs"] == {"min_stock": 1, "max_stock": 1, "max_units_sold": None, "limit": 10}
+    assert [i["sku"] for i in data["items"]][:2] == ["SKU-1018", "SKU-1019"]
+    assert data["count"] == 6
+
+
+def test_restock_mode_leads_with_active_at_zero():
+    data = get_stock_velocity(SELLER, "last_30_days", mode="restock")["data"]
+    assert data["cutoffs"]["max_stock"] == 5 and data["cutoffs"]["min_stock"] == 0
+    assert [i["sku"] for i in data["items"]][:2] == ["SKU-1013", "SKU-1020"]
+    assert all(i["stock_qty"] <= 5 for i in data["items"])
+    assert get_stock_velocity(SELLER, "last_30_days", mode="restock", restock_threshold=0)["data"]["cutoffs"]["max_stock"] == 0
+
+
+def test_unsold_mode():
+    data = get_stock_velocity(SELLER, "2026-09-01..2026-09-25", mode="unsold")["data"]
+    assert data["count"] == 4 and data["cutoffs"]["limit"] == 20
+    assert sorted(i["sku"] for i in data["items"]) == ["SKU-1040", "SKU-1050", "SKU-1095", "SKU-1120"]
+
+
+def test_overstock_mode_matches_manual_recipe():
+    manual = get_stock_velocity(SELLER, "2026-08-03..2026-09-25", min_stock=20, order="slowest", limit=8)["data"]
+    data = get_stock_velocity(SELLER, "2026-08-03..2026-09-25", mode="overstock", limit=8)["data"]
+    assert data["items"] == manual["items"] and data["cutoffs"]["min_stock"] == 20
+
+
+def test_explicit_params_override_mode_and_bad_mode_rejected():
+    data = get_stock_velocity(SELLER, WINDOW, mode="overstock", min_stock=30, order="fastest")["data"]
+    assert data["cutoffs"]["min_stock"] == 30 and data["order"] == "fastest"
+    assert get_stock_velocity(SELLER, WINDOW, mode="nope")["error"]["code"] == "INVALID_MODE"

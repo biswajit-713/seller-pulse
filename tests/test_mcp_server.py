@@ -65,3 +65,12 @@ async def test_seller_id_is_bound_from_settings():
     other = replace(SETTINGS, seller_id="SELLER-999")
     assert (await _call("check_inventory_status", {"sku": "SKU-1001"}, other))["error"]["code"] == "UNKNOWN_SKU"
     assert (await _call("get_sales_analytics", {"period": "last_week"}, other))["error"]["code"] == "NO_DATA_FOR_PERIOD"
+
+
+async def test_stock_velocity_mode_round_trip():
+    result = await _call("get_stock_velocity", {"period": "2026-08-27..2026-09-25", "mode": "running_out"})
+    assert result["data"]["mode"] == "running_out"
+    assert result["data"]["cutoffs"]["max_stock"] == 1
+    assert result["data"]["items"][0]["sku"] == "SKU-1018"
+    result = await _call("get_stock_velocity", {"period": "last_30_days", "mode": "restock", "restock_threshold": 3})
+    assert result["data"]["cutoffs"]["max_stock"] == 3

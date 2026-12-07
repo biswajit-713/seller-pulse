@@ -290,20 +290,41 @@ def get_top_products(
 
 
 STOCK_VELOCITY_ORDERS = ("fastest", "slowest")
+DEFAULT_RESTOCK_THRESHOLD = 5
+# Per-mode defaults for what get_stock_velocity filters on. `max_stock` for running_out and restock
+# is resolved in the function (lowest non-empty level / restock threshold), so it is not listed here.
+STOCK_VELOCITY_MODES: dict[str, dict] = {
+    "running_out": {"min_stock": 1, "order": "fastest"},
+    "restock": {"min_stock": 0, "order": "fastest"},
+    "unsold": {"min_stock": 0, "max_units_sold": 0, "limit": 20},
+    "overstock": {"min_stock": 20, "order": "slowest"},
+}
+
+
+def _active_at_zero(listing) -> bool:
+    return listing.stock_qty == 0 and listing.status == "Active"
 
 
 def get_stock_velocity(
     seller_id: str,
     period: str,
     *,
-    min_stock: int = 0,
+    mode: str | None = None,
+    min_stock: int | None = None,
     max_stock: int | None = None,
-    order: str = "fastest",
-    limit: int = 10,
+    order: str | None = None,
+    limit: int | None = None,
     max_units_sold: int | None = None,
+    restock_threshold: int | None = None,
     today: date | None = None,
 ) -> dict:
     """Units sold in one window against stock on hand, per listing. Never raises.
+
+    `mode` names a recipe (`STOCK_VELOCITY_MODES`) that fills in the filters below; any filter passed
+    explicitly overrides the mode. `running_out` caps `max_stock` at the lowest non-empty stock level;
+    `restock` caps it at `restock_threshold` (default 5) and puts Active listings at 0 stock first.
+    Without a mode the defaults are min_stock 0, order `fastest`, limit 10. The cut-offs actually used
+    come back in `data["cutoffs"]`.
 
     Joins `sales.csv` to the listings: every listing of the seller whose `stock_qty` lies in
     `min_stock..max_stock` appears, with 0 `units_sold` if it sold nothing in the window.
@@ -313,6 +334,19 @@ def get_stock_velocity(
     `stock_value_usd` is `stock_qty * price_usd` — retail value, the data has no cost column.
     `shown_stock_value_usd` sums the returned items only.
     """
+    if mode is not None:
+        mode = mode.strip().lower()
+        if mode not in STOCK_VELOCITY_MODES:
+            return _error("INVALID_MODE", f"'{mode}' is not a mode. Accepted: {' | '.join(STOCK_VELOCITY_MODES)}.")
+    preset = STOCK_VELOCITY_MODES.get(mode, {})
+    if min_stock is None:
+        min_stock = preset.get("min_stock", 0)
+    if order is None:
+        order = preset.get("order", "fastest")
+    if limit is None:
+        limit = preset.get("limit", 10)
+    if max_units_sold is None:
+        max_units_sold = preset.get("max_units_sold")
     if min_stock < 0 or (max_stock is not None and max_stock < min_stock):
         return _error("INVALID_STOCK_RANGE", "Give min_stock 0 or more, and max_stock at or above min_stock.")
     if max_units_sold is not None and max_units_sold < 0:
@@ -340,14 +374,22 @@ def get_stock_velocity(
     units: dict[str, int] = {}
     for r in in_window:
         units[r.sku] = units.get(r.sku, 0) + r.units_sold
+    seller_listings = listings_for(seller_id)
+    if max_stock is None and mode == "running_out":
+        levels = [l.stock_qty for l in seller_listings if l.stock_qty >= min_stock]
+        max_stock = min(levels) if levels else None
+    elif max_stock is None and mode == "restock":
+        max_stock = DEFAULT_RESTOCK_THRESHOLD if restock_threshold is None else restock_threshold
+        if max_stock < min_stock:
+            return _error("INVALID_STOCK_RANGE", "Give restock_threshold 0 or more.")
     matches = [
-        l for l in listings_for(seller_id)
+        l for l in seller_listings
         if l.stock_qty >= min_stock
         and (max_stock is None or l.stock_qty <= max_stock)
         and (max_units_sold is None or units.get(l.sku, 0) <= max_units_sold)
     ]
     sign = -1 if order == "fastest" else 1
-    matches.sort(key=lambda l: (sign * units.get(l.sku, 0), l.sku))
+    matches.sort(key=lambda l: (mode == "restock" and not _active_at_zero(l), sign * units.get(l.sku, 0), l.sku))
     items = [
         {
             "sku": l.sku,
@@ -366,7 +408,9 @@ def get_stock_velocity(
             "period": normalise_period(period),
             "start": start.isoformat(),
             "end": end.isoformat(),
+            "mode": mode,
             "order": order,
+            "cutoffs": {"min_stock": min_stock, "max_stock": max_stock, "max_units_sold": max_units_sold, "limit": limit},
             "count": len(matches),
             "items": items,
             "shown_stock_value_usd": round(sum(i["stock_value_usd"] for i in items), 2),

@@ -46,6 +46,8 @@ from seller_pulse.tools import (
     SALES_SKU_DESCRIPTION,
     SKU_DESCRIPTION,
     STOCK_ORDER_DESCRIPTION,
+    RESTOCK_THRESHOLD_DESCRIPTION,
+    STOCK_MODE_DESCRIPTION,
     STOCK_VELOCITY_DESCRIPTION,
     THRESHOLD_DESCRIPTION,
     TOP_PRODUCTS_DESCRIPTION,
@@ -88,15 +90,19 @@ def build_server(settings: Settings) -> FastMCP:
     @server.tool(name="get_stock_velocity", description=STOCK_VELOCITY_DESCRIPTION)
     def stock_velocity(
         period: Annotated[str, Field(description=PERIOD_DESCRIPTION)],
-        min_stock: Annotated[int, Field(description=MIN_STOCK_DESCRIPTION)] = 0,
+        mode: Annotated[str | None, Field(description=STOCK_MODE_DESCRIPTION)] = None,
+        min_stock: Annotated[int | None, Field(description=MIN_STOCK_DESCRIPTION)] = None,
         max_stock: Annotated[int | None, Field(description=MAX_STOCK_DESCRIPTION)] = None,
-        order: Annotated[str, Field(description=STOCK_ORDER_DESCRIPTION)] = "fastest",
-        limit: Annotated[int, Field(description=LIMIT_DESCRIPTION)] = 10,
+        order: Annotated[str | None, Field(description=STOCK_ORDER_DESCRIPTION)] = None,
+        limit: Annotated[int | None, Field(description=LIMIT_DESCRIPTION)] = None,
         max_units_sold: Annotated[int | None, Field(description=MAX_UNITS_SOLD_DESCRIPTION)] = None,
+        restock_threshold: Annotated[int | None, Field(description=RESTOCK_THRESHOLD_DESCRIPTION)] = None,
     ) -> dict:
         return get_stock_velocity(
             seller_id,
             period,
+            mode=mode,
+            restock_threshold=restock_threshold,
             min_stock=min_stock,
             max_stock=max_stock,
             order=order,

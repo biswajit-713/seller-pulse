@@ -92,7 +92,22 @@ STOCK_VELOCITY_DESCRIPTION = (
     "what is about to run out and how fast it sells (reminders, restock urgency), or slow "
     "sellers carrying stock (what to stop restocking, overstock), or listings that sold nothing "
     "(max_units_sold 0) — never call "
-    "get_sales_analytics or check_inventory_status SKU by SKU."
+    "get_sales_analytics or check_inventory_status SKU by SKU. Pick a `mode` for the question. "
+    "The result echoes the cut-offs used in `cutoffs`."
+)
+
+STOCK_MODE_DESCRIPTION = (
+    "What the question is for; fills in the filters, which you can still override. "
+    "'running_out': nearly gone, reminders — the lowest non-empty stock level, fastest sellers first. "
+    "'restock': what to restock first — low-stock items, Active listings already at 0 first, then fastest. "
+    "'unsold': listings that sold nothing in the window. "
+    "'overstock': what to stop restocking — well-stocked slow movers, slowest first. "
+    "Omit for a custom range."
+)
+
+RESTOCK_THRESHOLD_DESCRIPTION = (
+    "mode 'restock' only: the seller's saved restock_threshold, the stock level at or below which "
+    "an item counts as needing restock. Omit if none is saved (default 5)."
 )
 
 MIN_STOCK_DESCRIPTION = "Only products with at least this many units on hand. Default 0."
@@ -190,15 +205,19 @@ def build_tools(settings: Settings) -> list[BaseTool]:
 
     def stock_velocity(
         period: Annotated[str, Field(description=PERIOD_DESCRIPTION)],
-        min_stock: Annotated[int, Field(description=MIN_STOCK_DESCRIPTION)] = 0,
+        mode: Annotated[str | None, Field(description=STOCK_MODE_DESCRIPTION)] = None,
+        min_stock: Annotated[int | None, Field(description=MIN_STOCK_DESCRIPTION)] = None,
         max_stock: Annotated[int | None, Field(description=MAX_STOCK_DESCRIPTION)] = None,
-        order: Annotated[str, Field(description=STOCK_ORDER_DESCRIPTION)] = "fastest",
-        limit: Annotated[int, Field(description=LIMIT_DESCRIPTION)] = 10,
+        order: Annotated[str | None, Field(description=STOCK_ORDER_DESCRIPTION)] = None,
+        limit: Annotated[int | None, Field(description=LIMIT_DESCRIPTION)] = None,
         max_units_sold: Annotated[int | None, Field(description=MAX_UNITS_SOLD_DESCRIPTION)] = None,
+        restock_threshold: Annotated[int | None, Field(description=RESTOCK_THRESHOLD_DESCRIPTION)] = None,
     ) -> dict:
         return get_stock_velocity(
             seller_id,
             period,
+            mode=mode,
+            restock_threshold=restock_threshold,
             min_stock=min_stock,
             max_stock=max_stock,
             order=order,
