@@ -32,6 +32,11 @@ class Listing:
     stock_qty: int
     status: str
 
+    @property
+    def active_with_zero_stock(self) -> bool:
+        """Still on sale with nothing to sell: the seeded SKU-1013/1020 inconsistency."""
+        return self.stock_qty == 0 and self.status == "Active"
+
 
 def _load_listings(path) -> dict[str, Listing]:
     with open(path, newline="", encoding="utf-8") as f:
@@ -107,6 +112,7 @@ def check_inventory_status(seller_id: str, sku: str) -> dict:
             "stock_qty": listing.stock_qty,
             "status": listing.status,
             "price_usd": listing.price_usd,
+            "active_with_zero_stock": listing.active_with_zero_stock,
         },
     }
 
@@ -206,8 +212,15 @@ def list_low_stock(seller_id: str, threshold: int) -> dict:
         "data": {
             "threshold": threshold,
             "count": len(low),
+            "active_with_zero_stock_count": sum(l.active_with_zero_stock for l in low),
             "items": [
-                {"sku": l.sku, "title": l.title, "stock_qty": l.stock_qty, "status": l.status}
+                {
+                    "sku": l.sku,
+                    "title": l.title,
+                    "stock_qty": l.stock_qty,
+                    "status": l.status,
+                    "active_with_zero_stock": l.active_with_zero_stock,
+                }
                 for l in low[:MAX_LOW_STOCK]
             ],
             "truncated": len(low) > MAX_LOW_STOCK,

@@ -301,10 +301,6 @@ STOCK_VELOCITY_MODES: dict[str, dict] = {
 }
 
 
-def _active_at_zero(listing) -> bool:
-    return listing.stock_qty == 0 and listing.status == "Active"
-
-
 def get_stock_velocity(
     seller_id: str,
     period: str,
@@ -389,7 +385,7 @@ def get_stock_velocity(
         and (max_units_sold is None or units.get(l.sku, 0) <= max_units_sold)
     ]
     sign = -1 if order == "fastest" else 1
-    matches.sort(key=lambda l: (mode == "restock" and not _active_at_zero(l), sign * units.get(l.sku, 0), l.sku))
+    matches.sort(key=lambda l: (mode == "restock" and not l.active_with_zero_stock, sign * units.get(l.sku, 0), l.sku))
     items = [
         {
             "sku": l.sku,
@@ -397,6 +393,7 @@ def get_stock_velocity(
             "units_sold": units.get(l.sku, 0),
             "stock_qty": l.stock_qty,
             "status": l.status,
+            "active_with_zero_stock": l.active_with_zero_stock,
             "stock_value_usd": round(l.stock_qty * l.price_usd, 2),
         }
         for l in matches[:limit]

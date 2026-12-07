@@ -15,6 +15,7 @@ def test_known_sku(sku):
             "stock_qty": 6,
             "status": "Active",
             "price_usd": 34.99,
+            "active_with_zero_stock": False,
         },
     }
 

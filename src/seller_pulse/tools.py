@@ -58,7 +58,8 @@ PERIOD_DESCRIPTION = f"One of: {PERIOD_GRAMMAR}. Weeks run Mon–Sun."
 
 INVENTORY_DESCRIPTION = (
     "Current stock quantity, listing status, title and price for one SKU. "
-    "Use this for any stock figure — never estimate."
+    "Use this for any stock figure — never estimate. "
+    "`active_with_zero_stock` true = a listing still on sale with no stock."
 )
 
 SKU_DESCRIPTION = (
@@ -83,7 +84,8 @@ LISTING_NAME_DESCRIPTION = "The product name or a distinctive part of it, e.g. '
 LOW_STOCK_DESCRIPTION = (
     "Every listing in the seller's catalog at or below a stock level, lowest first, with SKU, "
     "title, current quantity and status. Use this for any question about which products are low "
-    "or out of stock — never check SKUs one by one."
+    "or out of stock — never check SKUs one by one. "
+    "`active_with_zero_stock` true = a listing still on sale with no stock."
 )
 
 STOCK_VELOCITY_DESCRIPTION = (
@@ -93,7 +95,8 @@ STOCK_VELOCITY_DESCRIPTION = (
     "sellers carrying stock (what to stop restocking, overstock), or listings that sold nothing "
     "(max_units_sold 0) — never call "
     "get_sales_analytics or check_inventory_status SKU by SKU. Pick a `mode` for the question. "
-    "The result echoes the cut-offs used in `cutoffs`."
+    "The result echoes the cut-offs used in `cutoffs`. "
+    "`active_with_zero_stock` true = a listing still on sale with no stock."
 )
 
 STOCK_MODE_DESCRIPTION = (

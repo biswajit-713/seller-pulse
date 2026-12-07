@@ -19,7 +19,7 @@ def test_returns_only_listings_at_or_below_threshold_lowest_first():
     assert data["count"] == len(expected)
     qtys = [i["stock_qty"] for i in data["items"]]
     assert qtys == sorted(qtys) and all(q <= 5 for q in qtys)
-    assert data["items"][0].keys() == {"sku", "title", "stock_qty", "status"}
+    assert data["items"][0].keys() == {"sku", "title", "stock_qty", "status", "active_with_zero_stock"}
 
 
 def test_threshold_is_inclusive():
@@ -45,5 +45,5 @@ def test_negative_threshold_is_invalid():
 
 def test_other_seller_sees_nothing():
     assert list_low_stock("SELLER-999", 10**6)["data"] == {
-        "threshold": 10**6, "count": 0, "items": [], "truncated": False
+        "threshold": 10**6, "count": 0, "active_with_zero_stock_count": 0, "items": [], "truncated": False
     }
