@@ -42,10 +42,10 @@ TOP_PRODUCTS_DESCRIPTION = (
     "The seller's best sellers (units sold, revenue in USD) for one inclusive date window, "
     "ranked by revenue or units, per product (SKU, title) or per category. Use this for any "
     "best-seller, top-product, top-category or ranking question — never call "
-    "get_sales_analytics SKU by SKU."
+    "get_sales_analytics SKU by SKU. If the seller names no period use last_30_days; call it once."
 )
 
-METRIC_DESCRIPTION = "What to rank by: 'revenue' (default) or 'units'."
+METRIC_DESCRIPTION = "What to rank by: 'revenue' (default; use it unless the seller asks about units) or 'units'."
 
 LIMIT_DESCRIPTION = f"How many products or categories to return, 1 to {MAX_TOP_PRODUCTS}. Default 5."
 
@@ -89,7 +89,8 @@ LOW_STOCK_DESCRIPTION = (
 )
 
 STOCK_VELOCITY_DESCRIPTION = (
-    "Units sold in a date window next to stock on hand and its retail value, per product, for "
+    "Units sold in a date window next to stock on hand and its retail value (`stock_value_usd`: "
+    "price × quantity, not cost; there is no cost data), per product, for "
     "products whose stock lies in a range. Use this for any question joining sales with stock: "
     "what is about to run out and how fast it sells (reminders, restock urgency), or slow "
     "sellers carrying stock (what to stop restocking, overstock), or listings that sold nothing "

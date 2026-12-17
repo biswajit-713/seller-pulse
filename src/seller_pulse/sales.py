@@ -187,7 +187,7 @@ def get_sales_analytics(
         if not rows:
             return _error("NO_DATA_FOR_PERIOD", f"No sales data for {window}. This seller has no sales data recorded.")
         last = max(r.date for r in rows).isoformat()
-        return _error("NO_DATA_FOR_PERIOD", f"No sales data for {window}. The last date with sales data is {last}.")
+        return _error("NO_DATA_FOR_PERIOD", f"No sales data for {window}. The last date with sales data is {last}. Offer the seller that date's figures.")
 
     length = end - start
     prev_end = start - timedelta(days=1)
@@ -250,7 +250,7 @@ def get_top_products(
         if not rows:
             return _error("NO_DATA_FOR_PERIOD", f"No sales data for {window}. This seller has no sales data recorded.")
         last = max(r.date for r in rows).isoformat()
-        return _error("NO_DATA_FOR_PERIOD", f"No sales data for {window}. The last date with sales data is {last}.")
+        return _error("NO_DATA_FOR_PERIOD", f"No sales data for {window}. The last date with sales data is {last}. Offer the seller that date's figures.")
 
     per_key: dict[str, dict] = {}
     for r in in_window:
@@ -365,7 +365,7 @@ def get_stock_velocity(
         if not rows:
             return _error("NO_DATA_FOR_PERIOD", f"No sales data for {window}. This seller has no sales data recorded.")
         last = max(r.date for r in rows).isoformat()
-        return _error("NO_DATA_FOR_PERIOD", f"No sales data for {window}. The last date with sales data is {last}.")
+        return _error("NO_DATA_FOR_PERIOD", f"No sales data for {window}. The last date with sales data is {last}. Offer the seller that date's figures.")
 
     units: dict[str, int] = {}
     for r in in_window:
